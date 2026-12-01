@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { ADMIN_SESSION_COOKIE, isValidAdminSessionToken } from '@/lib/auth';
 
 export async function GET() {
   try {
     const cookieStore = await cookies();
-    const session = cookieStore.get('admin_session');
+    const session = cookieStore.get(ADMIN_SESSION_COOKIE);
 
-    if (session?.value === 'authenticated') {
+    if (isValidAdminSessionToken(session?.value)) {
       return NextResponse.json({ authenticated: true });
     }
 

@@ -1,7 +1,12 @@
+import { checkAdminAuth } from '@/lib/auth';
 import { NextResponse } from 'next/server';
 import { getOpenAIClient, getOrCreateVectorStore } from '@/lib/openai-assistant';
 
 export async function DELETE(request: Request) {
+  // 管理者のみ（共有ナレッジの閲覧・追加・削除、OpenAIファイル削除を伴うため）
+  const authError = await checkAdminAuth();
+  if (authError) return authError;
+
   try {
     const { fileId } = await request.json();
 
