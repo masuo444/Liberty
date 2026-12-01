@@ -3,7 +3,7 @@ import { headers } from 'next/headers';
 import type { ChatMessage, LicensePayload, VoiceStatus } from '@/lib/types';
 import { chatWithAssistant } from '@/lib/openai-assistant';
 import { checkChatRateLimit, logError } from '@/lib/supabase/rate-limit';
-import { logUsage } from '@/lib/supabase/licenses';
+import { logUsage, verifyLicense } from '@/lib/supabase/licenses';
 
 export async function POST(request: Request) {
   const body = (await request.json()) as {
@@ -14,8 +14,19 @@ export async function POST(request: Request) {
     threadId?: string;
   };
 
-  if (!body.license?.features?.chat) {
+  // クライアントが送ってくる license（features/companyId）は信用せず、ライセンスキーをサーバー側で再検証する
+  const licenseKey = typeof body?.license?.licenseKey === 'string' ? body.license.licenseKey.trim() : '';
+  const verified = licenseKey ? await verifyLicense(licenseKey) : null;
+  if (!verified) {
+    return NextResponse.json({ message: 'ライセンスが無効です。' }, { status: 401 });
+  }
+  if (!(verified.features as any)?.chat) {
     return NextResponse.json({ message: 'チャット機能が無効です。' }, { status: 403 });
+  }
+  body.license = { ...body.license, features: verified.features as any, companyId: verified.company_id };
+
+  if (!Array.isArray(body.messages)) {
+    return NextResponse.json({ message: 'メッセージがありません。' }, { status: 400 });
   }
 
   // Rate Limitチェック
@@ -52,8 +63,11 @@ export async function POST(request: Request) {
     // 最後のユーザーメッセージを取得
     const lastMessage = body.messages.filter((msg) => msg.role === 'user').at(-1);
 
-    if (!lastMessage) {
+    if (!lastMessage || typeof lastMessage.content !== 'string') {
       return NextResponse.json({ message: 'メッセージがありません。' }, { status: 400 });
+    }
+    if (lastMessage.content.length > 4000) {
+      return NextResponse.json({ message: 'メッセージが長すぎます。' }, { status: 413 });
     }
 
     // OpenAI Assistantで回答を生成

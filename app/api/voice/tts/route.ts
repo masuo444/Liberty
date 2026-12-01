@@ -4,6 +4,7 @@ import { generateElevenLabsSpeech, getDefaultVoiceForLocale } from '@/lib/eleven
 import type { LicensePayload } from '@/lib/types';
 import { logError } from '@/lib/supabase/rate-limit';
 import { headers } from 'next/headers';
+import { verifyLicense } from '@/lib/supabase/licenses';
 
 export const runtime = 'nodejs';
 
@@ -25,17 +26,27 @@ export async function POST(request: Request) {
     license: LicensePayload;
   };
 
-  if (!license?.features?.tts) {
+  // クライアント申告の features は信用せず、ライセンスキーをサーバー側で再検証する
+  const licenseKey = typeof license?.licenseKey === 'string' ? license.licenseKey.trim() : '';
+  const verified = licenseKey ? await verifyLicense(licenseKey) : null;
+  if (!verified) {
+    return NextResponse.json({ message: 'ライセンスが無効です。' }, { status: 401 });
+  }
+  const features = (verified.features ?? {}) as unknown as Record<string, unknown>;
+  if (!features.tts) {
     return NextResponse.json({ message: '音声機能がロックされています。' }, { status: 403 });
   }
 
-  if (!text) {
+  if (!text || typeof text !== 'string') {
     return NextResponse.json({ message: 'text が必要です。' }, { status: 400 });
+  }
+  if (text.length > 2000) {
+    return NextResponse.json({ message: 'text が長すぎます。' }, { status: 413 });
   }
 
   try {
     // プレミアム音声が有効ならElevenLabs、そうでなければOpenAI
-    const usePremiumVoice = license?.features?.premium_voice === true;
+    const usePremiumVoice = features.premium_voice === true;
 
     let stream: ReadableStream;
 
